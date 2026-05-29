@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\project\" -Recurse -Force)",
+      "Bash(Select-Object FullName)",
+      "Bash(Sort-Object FullName)",
+      "PowerShell(Get-ChildItem -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\project\" -Recurse -Exclude node_modules | Where-Object { $_.PSIsContainer -or $_.Extension -match '\\\\.\\(js|jsx|ts|tsx|json|yml|yaml|md\\)$' } | Select-Object FullName)",
+      "Skill(update-config)",
+      "Skill(update-config:*)"
+    ]
+  }
+}

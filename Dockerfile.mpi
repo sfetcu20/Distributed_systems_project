@@ -1,0 +1,78 @@
+# ============================================================
+# Dockerfile.mpi — single file, two targets: c3 and c4
+#
+# BuildKit executes the shared stages (sshkeys, build_cpp)
+# ONCE and reuses them for both targets, so C3 and C4 always
+# get the IDENTICAL SSH keypair — no runtime exchange needed.
+# ============================================================
+
+# ── Stage 1: generate a shared SSH keypair ───────────────────────────────────
+FROM critoma/amd64_u24_noble_ism_security AS sshkeys
+RUN apt-get update && apt-get install -y openssh-client && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /root/.ssh && \
+    ssh-keygen -t rsa -b 2048 -N "" -f /root/.ssh/id_rsa -q && \
+    cp /root/.ssh/id_rsa.pub /root/.ssh/authorized_keys && \
+    chmod 700 /root/.ssh && \
+    chmod 600 /root/.ssh/id_rsa /root/.ssh/authorized_keys
+
+# ── Stage 2: compile bmp_crypto (shared) ────────────────────────────────────
+FROM critoma/amd64_u24_noble_ism_security AS build_cpp
+RUN apt-get update && apt-get install -y \
+        g++ make openmpi-bin libopenmpi-dev libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY c4_mpi_worker/bmp_crypto.cpp c4_mpi_worker/Makefile ./
+RUN make
+
+# ── Stage 3: build Java fat jar (C3 only) ───────────────────────────────────
+FROM critoma/amd64_u24_noble_ism_security AS build_java
+RUN apt-get update && apt-get install -y openjdk-17-jdk maven && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY C3_subscriber/pom.xml .
+RUN mvn dependency:go-offline -q
+COPY C3_subscriber/src/ ./src/
+RUN mvn package -q -DskipTests
+
+# ── Target: c3 ──────────────────────────────────────────────────────────────
+FROM critoma/amd64_u24_noble_ism_security AS c3
+RUN apt-get update && apt-get install -y \
+        openjdk-17-jre-headless \
+        openmpi-bin libgomp1 libssl3 \
+        openssh-server openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bake the shared keypair — same private key as C4, so C4 trusts C3
+RUN mkdir -p /root/.ssh /var/run/sshd /mnt/bmp_data && chmod 700 /root/.ssh
+COPY --from=sshkeys /root/.ssh/id_rsa          /root/.ssh/id_rsa
+COPY --from=sshkeys /root/.ssh/id_rsa.pub      /root/.ssh/id_rsa.pub
+COPY --from=sshkeys /root/.ssh/authorized_keys /root/.ssh/authorized_keys
+RUN chmod 600 /root/.ssh/id_rsa /root/.ssh/authorized_keys
+
+WORKDIR /app
+COPY --from=build_java /build/target/c3.jar /app/c3.jar
+COPY --from=build_cpp  /build/bmp_crypto    /app/bmp_crypto
+COPY C3_subscriber/entrypoint.sh            /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh /app/bmp_crypto
+
+CMD ["/app/entrypoint.sh"]
+
+# ── Target: c4 ──────────────────────────────────────────────────────────────
+FROM critoma/amd64_u24_noble_ism_security AS c4
+RUN apt-get update && apt-get install -y \
+        openmpi-bin libgomp1 libssl3 openssh-server \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bake the SAME shared keypair — C3's public key is already in authorized_keys
+RUN mkdir -p /root/.ssh /var/run/sshd /mnt/bmp_data && chmod 700 /root/.ssh
+COPY --from=sshkeys /root/.ssh/id_rsa          /root/.ssh/id_rsa
+COPY --from=sshkeys /root/.ssh/id_rsa.pub      /root/.ssh/id_rsa.pub
+COPY --from=sshkeys /root/.ssh/authorized_keys /root/.ssh/authorized_keys
+RUN chmod 600 /root/.ssh/id_rsa /root/.ssh/authorized_keys
+
+WORKDIR /app
+COPY --from=build_cpp        /build/bmp_crypto    /app/bmp_crypto
+COPY c4_mpi_worker/entrypoint.sh                  /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh /app/bmp_crypto
+
+EXPOSE 22
+CMD ["/app/entrypoint.sh"]

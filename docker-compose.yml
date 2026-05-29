@@ -1,0 +1,127 @@
+services:
+
+  # ── C2: RabbitMQ message broker ─────────────────────────────────────────
+  rabbitmq:
+    build:
+      context: ./c2_broker
+      dockerfile: c2.dockerfile
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - ism_net
+
+  # ── C1: React frontend + Express backend + WebSocket ────────────────────
+  c1:
+    build:
+      context: ./c1_apps
+      dockerfile: c1.dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ism_net
+
+  # ── C3: Java RabbitMQ subscriber + OpenMPI rank-0 launcher ─────────────
+  # Both C3 and C4 are built from Dockerfile.mpi which generates the SSH
+  # keypair ONCE in a shared BuildKit stage — no runtime key exchange needed.
+  c3:
+    build:
+      context: .
+      dockerfile: Dockerfile.mpi
+      target: c3
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      c5:
+        condition: service_healthy
+    environment:
+      C5_INTERNAL_URL: "http://c5:5000"
+      C5_PUBLIC_URL:   "http://localhost:5000"
+      C1_URL:          "http://c1:3000"
+    volumes:
+      - bmp_data:/mnt/bmp_data
+    networks:
+      - ism_net
+
+  # ── C4: OpenMPI rank-1 worker (SSH target for mpirun from C3) ───────────
+  c4:
+    build:
+      context: .
+      dockerfile: Dockerfile.mpi
+      target: c4
+    volumes:
+      - bmp_data:/mnt/bmp_data
+    networks:
+      - ism_net
+
+  # ── C5 Node.js: REST API (BMP download + SNMP display) ──────────────────
+  c5:
+    build:
+      context: ./c5_storage
+      dockerfile: c5.dockerfile
+    ports:
+      - "5000:5000"
+    depends_on:
+      c5_mysql:
+        condition: service_healthy
+      c5_mongo:
+        condition: service_started
+    environment:
+      MYSQL_HOST:     c5_mysql
+      MYSQL_PORT:     "3306"
+      MYSQL_USER:     root
+      MYSQL_PASSWORD: rootpassword
+      MYSQL_DATABASE: bmp_storage
+      MONGO_URL:      "mongodb://c5_mongo:27017/snmp_metrics"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5000/api/images || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - ism_net
+
+  # ── MySQL 8: stores processed BMP images as LONGBLOB ────────────────────
+  c5_mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE:      bmp_storage
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./c5_storage/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-prootpassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - ism_net
+
+  # ── MongoDB 7: stores SNMP metrics from all nodes (optional) ────────────
+  c5_mongo:
+    image: mongo:7
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - ism_net
+
+volumes:
+  bmp_data:    # shared BMP working files between C3 and C4 during MPI
+  mysql_data:  # MySQL persistent storage
+  mongo_data:  # MongoDB persistent storage
+
+networks:
+  ism_net:
+    driver: bridge

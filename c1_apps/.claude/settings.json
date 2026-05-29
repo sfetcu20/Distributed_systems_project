@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\C1_apps\" -Directory)",
+      "Bash(Select-Object Name)",
+      "PowerShell(\\(Get-ChildItem -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\C1_apps\" -Force -Recurse -ErrorAction SilentlyContinue\\).Count)",
+      "PowerShell(New-Item -ItemType Directory -Force -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\C1_apps\\\\client\\\\src\")",
+      "PowerShell(New-Item -ItemType Directory -Force -Path \"c:\\\\Users\\\\knv\\\\Desktop\\\\ism\\\\Distributed Systems\\\\C1_apps\\\\server\\\\src\")"
+    ]
+  }
+}
